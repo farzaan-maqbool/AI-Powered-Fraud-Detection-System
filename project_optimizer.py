@@ -11,10 +11,13 @@ BRANCH = "automated-improvements"
 CHECK_INTERVAL = 60 * 60  # 1 hour
 
 OLLAMA_URL = "http://localhost:11434/api/generate"
+REPORT_DIR = PROJECT_DIR / "optimizer_reports"
+MAX_FILES = 12
+MAX_FILE_CHARS = 12000
 
 IGNORE_DIRS = {
     ".git", ".venv", "venv", "__pycache__",
-    "node_modules", ".idea", ".vscode"
+    "node_modules", ".idea", ".vscode","optimizer_reports"
 }
 
 IGNORE_FILES = {
@@ -97,57 +100,92 @@ def check_project():
         log("Uncommitted changes detected. Skipping to protect your work.")
         return
 
-    # Never push automated changes directly to main.
     branch = git("branch", "--show-current")
     if branch.returncode != 0:
         log("Could not determine the current branch.")
         return
 
-    if branch.stdout.strip() == "main":
-        log("Create and switch to the automation branch before running.")
+    if branch.stdout.strip() != BRANCH:
+        log(f"Switch to '{BRANCH}' before running the review.")
         return
 
     files = get_project_files()
+
     if not files:
         log("No eligible project files found.")
         return
 
-    # Keep the context bounded.
     project_context = "\n\n".join(
-        f"--- FILE: {name} ---\n{content[:12000]}"
-        for name, content in files[:12]
+        f"--- FILE: {name} ---\n{content[:MAX_FILE_CHARS]}"
+        for name, content in files[:MAX_FILES]
     )
 
     prompt = f"""
-You are reviewing an existing student machine-learning project
-for genuine, small, safe improvements.
+You are a careful code reviewer for a student AI financial fraud
+detection project.
 
-Project files:
+Review only the supplied source files.
+
+Identify up to three genuine improvements related to:
+- correctness and reliability
+- input validation and error handling
+- machine-learning evaluation
+- security
+- testing or documentation
+
+Do not invent project features or claim tests were run.
+Avoid cosmetic changes and unnecessary refactoring.
+Do not expose secrets or reproduce credentials.
+
+For each finding, explain:
+1. The issue and the evidence in the supplied code.
+2. Why it matters.
+3. The relevant relative file path.
+4. A specific recommended improvement.
+5. A suggested test or verification step.
+
+If you cannot identify a meaningful improvement, say so.
+
+PROJECT FILES:
 {project_context}
-
-Suggest ONE useful improvement based on the actual files.
-Prefer tests, documentation, input validation, or error handling.
-
-Do not invent files, claim tests were run, or suggest cosmetic changes
-made only to create a Git commit.
-
-Respond with:
-1. The improvement.
-2. The reason it is useful.
-3. The exact relative file to change.
-4. The proposed change.
-
-Do not implement the change yet.
 """
 
     try:
         proposal = ollama(prompt)
-        log("AI improvement proposal:")
+
+        REPORT_DIR.mkdir(parents=True, exist_ok=True)
+
+        timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        report_path = REPORT_DIR / f"review_{timestamp}.md"
+
+        report = f"""# Project Code Review
+
+- **Date:** {datetime.now():%Y-%m-%d %H:%M:%S}
+- **Branch:** {branch.stdout.strip()}
+- **Model:** {MODEL}
+
+## AI Review
+
+{proposal}
+
+## Safety
+
+This report contains recommendations only.
+No application source files were modified.
+No Git commit or push was performed automatically.
+"""
+
+        report_path.write_text(report, encoding="utf-8")
+
+        log(f"Review report saved: {report_path.relative_to(PROJECT_DIR)}")
+        log("AI review:")
         log(proposal)
-        log("No files changed. Review the proposal before implementation.")
+        log("No application source files were changed.")
 
     except requests.RequestException as error:
         log(f"Ollama request failed: {error}")
+    except OSError as error:
+        log(f"Could not save the review report: {error}")
 
 
 def main():
